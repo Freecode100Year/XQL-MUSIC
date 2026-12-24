@@ -1,5 +1,7 @@
 import { intParam, MAX_KEYWORD, MAX_PAGE } from '../../shared/params';
+import { isTooShort, toSeconds } from '../../shared/duration';
 const COMMONS_API = 'https://commons.wikimedia.org/w/api.php';
+const RETRY_DELAY_MS = 800;
 const PLAYABLE_MIMES = /^(audio\/|application\/ogg$)/i;
 
 function jsonResponse(data: unknown): Response {
@@ -30,20 +32,26 @@ function toTrack(page: any) {
     name: String(page.title || 'Untitled').replace(/^File:/i, ''),
     artist: metadataValue(page, 'Artist') || metadataValue(page, 'Author') || 'Wikimedia Commons',
     license,
+    duration: toSeconds(info.duration),
   };
 }
 
 async function commonsFetch(params: URLSearchParams): Promise<any | null> {
   params.set('format', 'json');
   params.set('origin', '*');
-  try {
-    const response = await fetch(`${COMMONS_API}?${params.toString()}`, {
-      headers: { 'User-Agent': 'XQL-MUSIC/2.0 (public CC music player)' },
-    });
-    return response.ok ? await response.json() : null;
-  } catch {
-    return null;
+  // Commons reports "search is too busy" as a 200 with an error block. Try once
+  // more, then fail, rather than showing it as a search without results.
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt) await new Promise((resolve) => setTimeout(resolve, RETRY_DELAY_MS));
+    try {
+      const response = await fetch(`${COMMONS_API}?${params.toString()}`, {
+        headers: { 'User-Agent': 'XQL-MUSIC/2.0 (public CC music player)' },
+      });
+      const result: any = response.ok ? await response.json() : null;
+      if (result && !result.error) return result;
+    } catch {}
   }
+  return null;
 }
 
 export const onRequestGet: PagesFunction = async (context) => {
@@ -59,13 +67,14 @@ export const onRequestGet: PagesFunction = async (context) => {
     const params = new URLSearchParams({
       action: 'query', generator: 'search', gsrsearch: `filetype:audio ${keyword}`, gsrnamespace: '6',
       gsrlimit: String(limit), gsroffset: String((page - 1) * limit), prop: 'imageinfo',
-      iiprop: 'url|mime|extmetadata',
+      iiprop: 'url|mime|size|extmetadata',
     });
     const result = await commonsFetch(params);
-    const pages = Object.values(result?.query?.pages || {}) as any[];
-    const data = pages.map(toTrack).filter(Boolean).sort((a: any, b: any) => a.name.localeCompare(b.name));
+    if (!result) return jsonResponse({ code: 0, data: [], msg: 'Wikimedia search failed' });
+    const pages = Object.values(result.query?.pages || {}) as any[];
+    const data = pages.map(toTrack).filter((track) => track && !isTooShort(track.duration)).sort((a: any, b: any) => a.name.localeCompare(b.name));
     // Commons sends a continue block while more results remain.
-    const hasMore = result?.continue ? true : result ? false : pages.length >= limit;
+    const hasMore = Boolean(result.continue);
     return jsonResponse({ code: 1, data, hasMore });
   }
 

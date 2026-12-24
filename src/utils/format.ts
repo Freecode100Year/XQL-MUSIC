@@ -1,4 +1,6 @@
-import { LyricLine } from '../types';
+import { LyricLine, Song } from '../types';
+
+export const songKey = (song: Song) => `${song.sourceType}:${song.source}:${song.id}`;
 
 export function formatTime(seconds: number): string {
   if (!seconds || isNaN(seconds)) return '00:00';

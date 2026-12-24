@@ -1,4 +1,5 @@
 import { intParam, MAX_KEYWORD, MAX_PAGE } from '../../shared/params';
+import { isTooShort } from '../../shared/duration';
 // Audius: decentralized, artist-uploaded catalog. Public API, no key required,
 // and unlike the CN sources it is reachable from every Cloudflare edge PoP.
 const AUDIUS_HOSTS = [
@@ -67,7 +68,7 @@ export const onRequestGet: PagesFunction = async (context) => {
     for (const t of list) {
       if (picked.length >= limit) break;
       read++;
-      if (t?.is_streamable !== false && !t?.stream_conditions) picked.push(t);
+      if (t?.is_streamable !== false && !t?.stream_conditions && !isTooShort(t?.duration)) picked.push(t);
     }
 
     const data = picked.map((t: any) => ({

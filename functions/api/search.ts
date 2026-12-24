@@ -1,4 +1,5 @@
 import { intParam, MAX_PAGE, MAX_KEYWORD } from '../../shared/params';
+import { isTooShort } from '../../shared/duration';
 
 const PROXY_BASES = [
   'https://music-api.gdstudio.xyz/api.php',
@@ -26,7 +27,7 @@ async function fetchWithTimeout(url: string, headers: Record<string, string>): P
   }
 }
 
-async function searchNetEase(keyword: string, page: number, limit: number): Promise<any[] | null> {
+async function searchNetEase(keyword: string, page: number, limit: number): Promise<{ data: any[]; hasMore: boolean } | null> {
   try {
     const endpoint = new URL(NETEASE_SEARCH);
     endpoint.searchParams.set('s', keyword);
@@ -42,15 +43,19 @@ async function searchNetEase(keyword: string, page: number, limit: number): Prom
     const payload: any = await response.json();
     const songs = Array.isArray(payload?.result?.songs) ? payload.result.songs : null;
     if (!songs) return null;
-    return songs.map((item: any) => ({
+    // NetEase gives milliseconds. hasMore counts songs before short ones are
+    // dropped, so a thinned page does not end the list.
+    const data = songs.filter((item: any) => !isTooShort(Number(item.duration) / 1000)).map((item: any) => ({
       id: item.id,
       name: item.name || '',
       artist: Array.isArray(item.artists) ? item.artists.map((artist: any) => artist?.name).filter(Boolean).join('/') : '',
       album: item.album?.name || '',
       pic: String(item.album?.picId_str || item.album?.picId || ''),
       lyric_id: item.id,
+      duration: Number(item.duration) / 1000 || undefined,
       source: 'netease',
     }));
+    return { data, hasMore: songs.length >= limit };
   } catch {
     return null;
   }
@@ -73,13 +78,20 @@ export const onRequestGet: PagesFunction = async (context) => {
   const source = SOURCE_MAP[type];
   if (!source || !keyword) return empty();
 
+  // JOOX answers every page number with the same first 30 songs.
+  if (source === 'joox' && page > 1) {
+    return new Response(JSON.stringify({ code: 1, data: [], hasMore: false }), {
+      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' },
+    });
+  }
+
   // The public NetEase response is currently the fastest reliable search
   // path. GD Studio remains below as a fallback instead of delaying every
   // search behind its browser challenge and intermittent 5xx responses.
   if (source === 'netease') {
-    const data = await searchNetEase(keyword, page, limit);
-    if (data) {
-      return new Response(JSON.stringify({ code: 1, data }), {
+    const found = await searchNetEase(keyword, page, limit);
+    if (found) {
+      return new Response(JSON.stringify({ code: 1, ...found }), {
         headers: {
           'Content-Type': 'application/json; charset=utf-8',
           'Access-Control-Allow-Origin': '*',
@@ -115,7 +127,8 @@ export const onRequestGet: PagesFunction = async (context) => {
         source: item.source || source,
       }));
 
-      return new Response(JSON.stringify({ code: 1, data }), {
+      const hasMore = source !== 'joox' && raw.length >= limit;
+      return new Response(JSON.stringify({ code: 1, data, hasMore }), {
         headers: {
           'Content-Type': 'application/json; charset=utf-8',
           'Access-Control-Allow-Origin': '*',

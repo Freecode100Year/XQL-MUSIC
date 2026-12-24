@@ -1,4 +1,5 @@
 import { intParam, MAX_KEYWORD, MAX_PAGE } from '../../shared/params';
+import { isTooShort } from '../../shared/duration';
 const ARCHIVE = 'https://archive.org';
 
 function jsonResponse(data: unknown): Response {
@@ -24,7 +25,7 @@ function preferredAudioFile(files: any[]): string {
   const playable = files.filter((file) => {
     const name = String(file?.name || '');
     const format = String(file?.format || '');
-    return !file?.private && /\.(mp3|m4a|ogg|opus|wav)$/i.test(name) && /mp3|ogg|opus|wav|m4a|mpeg/i.test(format);
+    return !file?.private && !isTooShort(file?.length) && /\.(mp3|m4a|ogg|opus|wav)$/i.test(name) && /mp3|ogg|opus|wav|m4a|mpeg/i.test(format);
   });
   playable.sort((a, b) => {
     const score = (file: any) => /\.mp3$/i.test(String(file.name)) ? 0 : 1;

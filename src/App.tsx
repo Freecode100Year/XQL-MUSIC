@@ -1,6 +1,6 @@
 import React, { useState, useCallback, useMemo, useEffect } from 'react';
 import { Page, Song, ToastMessage } from './types';
-import { generateId } from './utils/format';
+import { generateId, songKey } from './utils/format';
 import { usePlayer } from './hooks/usePlayer';
 import { useSearch } from './hooks/useSearch';
 import { useKeyboard } from './hooks/useKeyboard';
@@ -66,6 +66,11 @@ export default function App() {
     return () => window.removeEventListener('keydown', shortcut);
   }, [player.setProcessingEnabled, player.processingEnabled, player.setGainMultiplier, player.gainMultiplier]);
   const searchHook = useSearch();
+  // Tracks the player found to be under a minute leave the list on screen too.
+  const searchResults = useMemo(
+    () => searchHook.results.filter((song) => !player.shortKeys.has(songKey(song))),
+    [searchHook.results, player.shortKeys],
+  );
 
   const { lyrics, currentLineIndex } = useLyrics(player.currentSong, player.currentTime);
 
@@ -281,7 +286,7 @@ export default function App() {
         )}
         {currentPage === 'search' && (
           <SearchPage
-            results={searchHook.results}
+            results={searchResults}
             loading={searchHook.loading}
             keyword={searchHook.keyword}
             platform={searchHook.platform}
@@ -294,7 +299,7 @@ export default function App() {
             setKeyword={searchHook.setKeyword}
             clear={searchHook.clear}
             currentSong={player.currentSong}
-            onPlay={(song, index) => playSongInList(song, searchHook.results, index)}
+            onPlay={(song, index) => playSongInList(song, searchResults, index)}
             onAddToQueue={(song) => player.addToQueue([song])}
             onDownload={handleDownload}
             playSongInList={playSongInList}

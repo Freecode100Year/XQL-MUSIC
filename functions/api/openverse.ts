@@ -1,5 +1,6 @@
 import { fetchMedia, relayAudio, streamErrorResponse } from '../../shared/stream';
 import { intParam, MAX_KEYWORD, MAX_PAGE } from '../../shared/params';
+import { isTooShort } from '../../shared/duration';
 const OPENVERSE = 'https://api.openverse.org/v1/audio/';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const ANONYMOUS_PAGE_SIZE = 20;
@@ -64,13 +65,17 @@ export const onRequestGet: PagesFunction = async (context) => {
     // per user search keeps this source below its rate-limit threshold.
     const query = new URLSearchParams({ q: keyword, page: String(page), page_size: String(limit) });
     if (source) query.set('source', source);
+    // Leave out Openverse's "shortest" class (under 30 s) upstream, so pages of
+    // sound effects do not come back empty; the rest is checked below.
+    query.set('length', 'short,medium,long');
     const result = await openverseFetch(`?${query.toString()}`);
     const results = Array.isArray(result?.results) ? result.results : [];
     if (!results.length && result === null) {
       return jsonResponse({ code: 0, data: [], msg: 'Openverse search failed' });
     }
     const data = results
-      .filter((item: any) => UUID.test(String(item?.id || '')) && item?.url)
+      .filter((item: any) => UUID.test(String(item?.id || '')) && item?.url
+        && !(typeof item.duration === 'number' && isTooShort(item.duration / 1000)))
       .map((item: any) => ({
         id: item.id,
         name: item.title || 'Untitled',

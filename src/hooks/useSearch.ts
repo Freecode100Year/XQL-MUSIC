@@ -9,7 +9,8 @@ type SourceStatusMap = Record<string, SourceStatus>;
 // One page of results. hasMore and nextOffset come from the server when the
 // source can tell; otherwise a full page is taken to mean there may be more.
 type Page = { songs: Song[]; hasMore?: boolean; nextOffset?: number };
-type SearchResponse = Page & { statuses: SourceStatusMap };
+// page is the last one read: pages left empty by the length filter are passed over.
+type SearchResponse = Page & { statuses: SourceStatusMap; page?: number };
 
 function pageFrom(data: any, songs: Song[]): Page {
   return {
@@ -21,6 +22,7 @@ function pageFrom(data: any, songs: Song[]): Page {
 
 const SOURCE_KEYS = PLATFORMS.filter((platform) => platform.key !== 'all').map((platform) => platform.key);
 const SEARCH_TIMEOUT_MS = 12_000;
+const MAX_EMPTY_PAGES = 3;
 
 function deduplicateSongs(songs: Song[]): Song[] {
   const seen = new Map<string, Song>();
@@ -60,19 +62,20 @@ async function searchJson(url: string, signal: AbortSignal): Promise<any> {
   }
 }
 
-async function searchStandard(kw: string, plat: string, pg: number, signal: AbortSignal): Promise<Song[]> {
+async function searchStandard(kw: string, plat: string, pg: number, signal: AbortSignal): Promise<Page> {
   const url = `${API.SEARCH}?keyword=${encodeURIComponent(kw)}&type=${plat}&page=${pg}&limit=${DEFAULT_LIMIT}`;
   const data = await searchJson(url, signal);
   if (data.code !== 1 || !Array.isArray(data.data)) throw new Error(`${plat} search unavailable`);
-  return data.data.map((item: any) => ({
+  return pageFrom(data, data.data.map((item: any) => ({
     id: String(item.id || item.ID),
     name: item.name || item.songname || '',
     artist: item.artist || item.singer || '',
     album: item.album || '',
     pic: item.pic == null ? '' : String(item.pic),
+    duration: item.duration,
     source: plat as StandardPlatform,
     sourceType: 'standard' as const,
-  }));
+  })));
 }
 
 async function searchAudius(kw: string, pg: number, signal: AbortSignal, offset?: number): Promise<Page> {
@@ -92,7 +95,7 @@ async function searchCcMixter(kw: string, pg: number, signal: AbortSignal): Prom
   if (data.code !== 1 || !Array.isArray(data.data)) throw new Error('ccMixter search unavailable');
   return pageFrom(data, data.data.map((item: any) => ({
     id: String(item.id), name: item.name || '', artist: item.artist || '',
-    album: item.license || 'Creative Commons', pic: item.pic,
+    album: item.license || 'Creative Commons', pic: item.pic, duration: item.duration,
     source: 'cc' as const, sourceType: 'ccmixter' as const,
   })));
 }
@@ -144,7 +147,7 @@ async function searchWikimedia(kw: string, pg: number, signal: AbortSignal): Pro
   if (data.code !== 1 || !Array.isArray(data.data)) throw new Error('Wikimedia search unavailable');
   return pageFrom(data, data.data.map((item: any) => ({
     id: String(item.id), name: item.name || '', artist: item.artist || 'Wikimedia Commons',
-    album: item.license || 'Wikimedia Commons', pic: item.pic,
+    album: item.license || 'Wikimedia Commons', pic: item.pic, duration: item.duration,
     source: 'wm' as const, sourceType: 'wikimedia' as const,
   })));
 }
@@ -160,7 +163,7 @@ async function searchOpenAudio(kw: string, pg: number, signal: AbortSignal): Pro
   })));
 }
 
-async function searchLoc(kw: string, pg: number, signal: AbortSignal): Promise<Song[]> {
+async function searchLoc(kw: string, pg: number, signal: AbortSignal): Promise<Page> {
   const endpoint = new URL('https://www.loc.gov/collections/national-jukebox/');
   endpoint.searchParams.set('fo', 'json');
   endpoint.searchParams.set('at', 'results');
@@ -170,7 +173,7 @@ async function searchLoc(kw: string, pg: number, signal: AbortSignal): Promise<S
   endpoint.searchParams.set('dates', '1900/1922');
   const data = await searchJson(endpoint.toString(), signal);
   if (!Array.isArray(data.results)) throw new Error('Library of Congress search unavailable');
-  return data.results.map((item: any) => {
+  const songs = data.results.map((item: any) => {
     const id = String(item.id || '').match(/\/item\/(jukebox-\d+)/i)?.[1] || '';
     const year = Number(String(item.date || '').match(/^(\d{4})/)?.[1] || 0);
     const formats = Array.isArray(item.online_format) ? item.online_format : [];
@@ -191,25 +194,27 @@ async function searchLoc(kw: string, pg: number, signal: AbortSignal): Promise<S
       source: 'loc' as const, sourceType: 'loc' as const,
     };
   }).filter(Boolean) as Song[];
+  return { songs, hasMore: data.results.length >= DEFAULT_LIMIT };
 }
 
 async function searchAggregate(kw: string, pg: number, signal: AbortSignal): Promise<SearchResponse> {
-  const searches: Array<{ key: string; run: () => Promise<Song[]> }> = [
+  const searches: Array<{ key: string; run: () => Promise<Page> }> = [
     { key: 'wy', run: () => searchStandard(kw, 'wy', pg, signal) },
     { key: 'jx', run: () => searchStandard(kw, 'jx', pg, signal) },
-    { key: 'au', run: async () => (await searchAudius(kw, pg, signal)).songs },
-    { key: 'cc', run: async () => (await searchCcMixter(kw, pg, signal)).songs },
-    { key: 'ia', run: async () => (await searchArchive(kw, pg, signal)).songs },
-    { key: 'ov', run: async () => (await searchOpenverse(kw, pg, signal)).songs },
-    { key: 'wm', run: async () => (await searchWikimedia(kw, pg, signal)).songs },
-    { key: 'oa', run: async () => (await searchOpenAudio(kw, pg, signal)).songs },
+    { key: 'au', run: () => searchAudius(kw, pg, signal) },
+    { key: 'cc', run: () => searchCcMixter(kw, pg, signal) },
+    { key: 'ia', run: () => searchArchive(kw, pg, signal) },
+    { key: 'ov', run: () => searchOpenverse(kw, pg, signal) },
+    { key: 'wm', run: () => searchWikimedia(kw, pg, signal) },
+    { key: 'oa', run: () => searchOpenAudio(kw, pg, signal) },
     { key: 'loc', run: () => searchLoc(kw, pg, signal) },
   ];
   const results = await Promise.all(searches.map(async ({ key, run }) => {
     try {
-      return { key, songs: await run(), status: 'ready' as const };
+      const page = await run();
+      return { key, songs: page.songs, hasMore: page.hasMore ?? page.songs.length >= DEFAULT_LIMIT, status: 'ready' as const };
     } catch {
-      return { key, songs: [] as Song[], status: 'error' as const };
+      return { key, songs: [] as Song[], hasMore: false, status: 'error' as const };
     }
   }));
   const statuses = Object.fromEntries(results.map(({ key, status }) => [key, status]));
@@ -220,7 +225,7 @@ async function searchAggregate(kw: string, pg: number, signal: AbortSignal): Pro
       if (result.songs[index]) merged.push(result.songs[index]);
     }
   }
-  return { songs: deduplicateSongs(merged).slice(0, DEFAULT_LIMIT), statuses };
+  return { songs: deduplicateSongs(merged).slice(0, DEFAULT_LIMIT), hasMore: results.some((result) => result.hasMore), statuses };
 }
 
 async function searchOne(platformInfo: (typeof PLATFORMS)[number], kw: string, plat: string, pg: number,
@@ -237,8 +242,8 @@ async function searchOne(platformInfo: (typeof PLATFORMS)[number], kw: string, p
     case 'openverse': return { ...(await searchOpenverse(kw, pg, signal, plat as OpenverseSource)), statuses };
     case 'wikimedia': return { ...(await searchWikimedia(kw, pg, signal)), statuses };
     case 'openaudio': return { ...(await searchOpenAudio(kw, pg, signal)), statuses };
-    case 'loc': return { songs: await searchLoc(kw, pg, signal), statuses };
-    default: return { songs: await searchStandard(kw, plat, pg, signal), statuses };
+    case 'loc': return { ...(await searchLoc(kw, pg, signal)), statuses };
+    default: return { ...(await searchStandard(kw, plat, pg, signal)), statuses };
   }
 }
 
@@ -306,7 +311,7 @@ export function useSearch() {
     const offset = append ? shownRef.current.nextOffset : undefined;
 
     const finish = (response: SearchResponse) => {
-      shownRef.current = { kw, plat, page: pg, nextOffset: response.nextOffset };
+      shownRef.current = { kw, plat, page: response.page ?? pg, nextOffset: response.nextOffset };
       setResults((previous) => append ? deduplicateSongs([...previous, ...response.songs]) : response.songs);
       setHasMore(response.hasMore ?? response.songs.length >= DEFAULT_LIMIT);
       setSourceStatus(response.statuses);
@@ -323,8 +328,14 @@ export function useSearch() {
     }
 
     try {
-      const response = await searchOne(platformInfo, kw, plat, pg, signal, offset);
+      let page = pg;
+      let response = await searchOne(platformInfo, kw, plat, page, signal, offset);
+      while (requestId === requestRef.current && !response.songs.length && response.hasMore && page - pg < MAX_EMPTY_PAGES) {
+        page++;
+        response = await searchOne(platformInfo, kw, plat, page, signal, response.nextOffset);
+      }
       if (requestId !== requestRef.current) return;
+      response = { ...response, page };
       requestCache.set(cacheKey, response, CACHE_TTL.SEARCH);
       finish(response);
       addSearchHistory(kw);

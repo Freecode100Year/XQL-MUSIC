@@ -206,4 +206,78 @@ await test('empty standard search does not call upstream', async () => {
   assert.equal(calls.length, before);
 });
 
+const { toSeconds, isTooShort } = await load('shared/duration.ts');
+await test('lengths are read in every format the sources use', () => {
+  assert.equal(toSeconds('3:49'), 229); assert.equal(toSeconds('1:02:03'), 3723);
+  assert.equal(toSeconds('153.68'), 153.68); assert.equal(toSeconds(438.6), 438.6);
+  for (const unknown of [undefined, null, '', 0, NaN, Infinity, 'n/a', {}]) {
+    assert.equal(toSeconds(unknown), undefined); assert.equal(isTooShort(unknown), false);
+  }
+  assert.equal(isTooShort(59.9), true); assert.equal(isTooShort('0:59'), true);
+  assert.equal(isTooShort(60), false); assert.equal(isTooShort('1:00'), false);
+});
+
+const json = (value, status = 200) => respond(JSON.stringify(value), status);
+const searchBy = async (handler, query) => (await get(handler, 'https://x/api/s?action=search&keyword=a&' + query)).json();
+const names = (r) => r.data.map((item) => item.name);
+await test('tracks under a minute are left out of every source that gives a length', async () => {
+  script = [json({ result: { songs: [{ id: 1, name: 'short', duration: 59000 }, { id: 2, name: 'long', duration: 60000 }, { id: 3, name: 'unknown' }] } })];
+  let r = await searchBy(search.onRequestGet, 'type=wy&limit=3');
+  assert.deepEqual(names(r), ['long', 'unknown']);
+  assert.equal(r.data[0].duration, 60); assert.equal(r.hasMore, true, 'a thinned page does not end the list');
+
+  script = [json({ data: [{ id: 'a', title: 'short', duration: 30 }, { id: 'b', title: 'long', duration: 200 }] })];
+  r = await searchBy(audius.onRequestGet, 'limit=1');
+  assert.deepEqual(names(r), ['long']); assert.equal(r.nextOffset, 2);
+
+  const uuid = (n) => `00000000-0000-4000-8000-00000000000${n}`;
+  script = [json({ page_count: 2, results: [{ id: uuid(1), url: 'https://a/b', title: 'short', duration: 41000 }, { id: uuid(2), url: 'https://a/b', title: 'long', duration: 75000 }] })];
+  r = await searchBy(openverse.onRequestGet, 'limit=20');
+  assert.deepEqual(names(r), ['long']); assert.equal(r.hasMore, true);
+
+  const openaudio = await load('functions/api/openaudio.ts');
+  const cc0 = { license: 'cc0-1.0', content_category: 'music', is_playable: true };
+  script = [json({ results: [{ ...cc0, id: 1, title: 'short', uploads: [{ duration: 12 }] }, { ...cc0, id: 2, title: 'long', uploads: [{ duration: 120 }] }], count: 2 })];
+  assert.deepEqual(names(await searchBy(openaudio.onRequestGet, 'limit=2')), ['long']);
+});
+
+await test('JOOX has a single page: its upstream repeats page one', async () => {
+  script = [json(Array.from({ length: 30 }, (_, i) => ({ id: 'j' + i, name: 'n' + i, artist: ['a'] })))];
+  const first = await searchBy(search.onRequestGet, 'type=jx&limit=30');
+  assert.equal(first.data.length, 30); assert.equal(first.hasMore, false);
+  const before = calls.length;
+  assert.deepEqual((await searchBy(search.onRequestGet, 'type=jx&limit=30&page=2')).data, []);
+  assert.equal(calls.length, before);
+});
+
+const wikimedia = await load('functions/api/wikimedia.ts');
+await test('Wikimedia: short files dropped, busy search retried, then reported', async () => {
+  const file = (pageid, title, duration) => ({ pageid, title: 'File:' + title, imageinfo: [{ mime: 'audio/ogg', url: 'https://u/x.ogg', duration }] });
+  const busy = () => json({ error: { code: 'cirrussearch-too-busy-error' } });
+  script = [busy(), json({ query: { pages: { 1: file(1, 'short', 8.5), 2: file(2, 'long', 90) } } })];
+  assert.deepEqual(names(await searchBy(wikimedia.onRequestGet, 'limit=2')), ['long']);
+  script = [busy(), busy()];
+  assert.equal((await searchBy(wikimedia.onRequestGet, 'limit=2')).code, 0);
+});
+
+const ccmixter = await load('functions/api/ccmixter.ts');
+await test('ccMixter: lengths from the query API, the feed as fallback, pages of 15', async () => {
+  const item = (n, ps) => ({ file_page_url: 'https://ccmixter.org/files/u/' + n, upload_name: 't' + n, files: [{ download_url: 'https://ccmixter.org/content/t.mp3', file_format_info: { mime_type: 'audio/mpeg', ps } }] });
+  script = [json([item(1, '0:31'), item(2, '3:49')])];
+  assert.deepEqual(names(await searchBy(ccmixter.onRequestGet, 'limit=60')), ['t2']);
+  const feed = '<item><title>x</title><guid>https://ccmixter.org/files/u/1</guid><enclosure url="https://ccmixter.org/a.mp3" type="audio/mpeg"></enclosure></item>'.repeat(15);
+  script = [respond('bad gateway', 502), respond(feed)];
+  const r = await searchBy(ccmixter.onRequestGet, 'limit=60&page=2');
+  assert.equal(r.data.length, 15); assert.equal(r.hasMore, true);
+  assert.match(calls.at(-1).url, /limit=15&offset=15/);
+});
+
+const archive = await load('functions/api/archive.ts');
+await test('Internet Archive plays the first file of a minute or more', async () => {
+  const mp3 = (name, length) => ({ name, format: 'VBR MP3', length });
+  const song = async (files) => { script = [json({ files })]; return (await get(archive.onRequestGet, 'https://x/api/archive?action=song&id=item')).json(); };
+  assert.match((await song([mp3('intro.mp3', '12.5'), mp3('song.mp3', '3:20')])).data.url, /song\.mp3$/);
+  assert.equal((await song([mp3('intro.mp3', '12.5')])).code, 0);
+});
+
 if (failures) process.exitCode = 1;

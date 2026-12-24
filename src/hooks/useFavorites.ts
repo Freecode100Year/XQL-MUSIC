@@ -1,8 +1,7 @@
 import { useCallback, useMemo, useState } from 'react';
 import type { Song } from '../types';
+import { songKey } from '../utils/format';
 import { getFavorites, getRegisteredUsername, registerUsername, setFavorites } from '../utils/storage';
-
-const songKey = (song: Song) => `${song.sourceType}:${song.source}:${song.id}`;
 
 export function useFavorites() {
   const [username, setUsername] = useState<string | null>(getRegisteredUsername);

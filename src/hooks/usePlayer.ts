@@ -2,6 +2,8 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import { Song, SongDetail, PlayMode } from '../types';
 import { API, CACHE_TTL } from '../config';
 import { requestCache } from '../utils/cache';
+import { songKey } from '../utils/format';
+import { isTooShort } from '../../shared/duration';
 import {
   getVolume, setVolume as saveVolume,
   getPlayMode, setPlayMode as savePlayMode,
@@ -127,6 +129,10 @@ export function usePlayer(
   const songUrlRequestsRef = useRef(new Map<string, Promise<string | null>>());
   const failureSkipRef = useRef<() => boolean>(() => false);
   const autoSkipInFlightRef = useRef(false);
+  // The song whose file is in the audio element; null while a new one resolves.
+  const loadedSongRef = useRef<Song | null>(null);
+  const dropShortRef = useRef<(song: Song) => void>(() => {});
+  const [shortKeys, setShortKeys] = useState<ReadonlySet<string>>(new Set());
   const failedTrackCountRef = useRef(0);
 
   const crossfeedRef = useRef<{
@@ -866,6 +872,12 @@ export function usePlayer(
 
     const onTimeUpdate = () => setCurrentTime(audio.currentTime);
     const onDurationChange = () => setDuration(audio.duration || 0);
+    // Several sources do not give a length in search results, so the file itself
+    // has the last word, before any of it is heard.
+    const onLoadedMetadata = () => {
+      const song = loadedSongRef.current;
+      if (song && isTooShort(audio.duration)) dropShortRef.current(song);
+    };
     const onPlay = () => setIsPlaying(true);
     // Fading in from the `playing` event rather than from the play() call keeps
     // the envelope honest whichever route started playback - the transport
@@ -884,6 +896,7 @@ export function usePlayer(
 
     audio.addEventListener('timeupdate', onTimeUpdate);
     audio.addEventListener('durationchange', onDurationChange);
+    audio.addEventListener('loadedmetadata', onLoadedMetadata);
     audio.addEventListener('play', onPlay);
     audio.addEventListener('playing', onPlaying);
     audio.addEventListener('pause', onPause);
@@ -892,6 +905,7 @@ export function usePlayer(
     return () => {
       audio.removeEventListener('timeupdate', onTimeUpdate);
       audio.removeEventListener('durationchange', onDurationChange);
+      audio.removeEventListener('loadedmetadata', onLoadedMetadata);
       audio.removeEventListener('play', onPlay);
       audio.removeEventListener('playing', onPlaying);
       audio.removeEventListener('pause', onPause);
@@ -1008,6 +1022,7 @@ export function usePlayer(
     autoSkipInFlightRef.current = false;
     if (!isAutomaticSkip) failedTrackCountRef.current = 0;
     const requestId = ++playRequestRef.current;
+    loadedSongRef.current = null;
     setLoading(true);
     setCurrentSong(song);
     setSongDetail(null);
@@ -1043,6 +1058,7 @@ export function usePlayer(
     setSongDetail(detail);
 
     if (audioRef.current) {
+      loadedSongRef.current = song;
       audioRef.current.src = proxyUrl(url);
       audioRef.current.play().catch(() => {});
     }
@@ -1199,6 +1215,38 @@ export function usePlayer(
   useEffect(() => {
     failureSkipRef.current = skipFailedTrack;
   }, [skipFailedTrack]);
+
+  // Take a track that turned out to be under a minute out of the queue and go on
+  // to the one that followed it. The queue shrinks each time, so this ends.
+  const dropShortTrack = useCallback((song: Song) => {
+    const key = songKey(song);
+    const audio = audioRef.current;
+    loadedSongRef.current = null;
+    audio?.pause();
+    audio?.removeAttribute('src');
+    audio?.load();
+    setShortKeys((previous) => new Set(previous).add(key));
+    const rest = queue.filter((item) => songKey(item) !== key);
+    addToast(t(rest.length ? 'toast.shortSkippedNext' : 'toast.shortSkipped'), 'info');
+    if (!rest.length) {
+      setQueue([]);
+      setQueueIndex(-1);
+      setCurrentSong(null);
+      setSongDetail(null);
+      setIsPlaying(false);
+      setCurrentTime(0);
+      setDuration(0);
+      return;
+    }
+    const before = queue.slice(0, Math.max(0, queueIndex)).filter((item) => songKey(item) !== key).length;
+    const nextIndex = playMode === 'shuffle' ? Math.floor(Math.random() * rest.length) : before % rest.length;
+    autoSkipInFlightRef.current = true;
+    playSong(rest[nextIndex], rest, nextIndex);
+  }, [queue, queueIndex, playMode, playSong, addToast, t]);
+
+  useEffect(() => {
+    dropShortRef.current = dropShortTrack;
+  }, [dropShortTrack]);
 
   const playPrev = useCallback(() => {
     if (queue.length === 0) return;
@@ -1385,6 +1433,7 @@ export function usePlayer(
 
   return {
     currentSong,
+    shortKeys,
     advanced, setAdvanced, processingEnabled, setProcessingEnabled,
     hardwareChannels, activeChannels, getAudioMetrics, testChannel,
     songDetail,

@@ -1,5 +1,11 @@
 import { intParam, MAX_KEYWORD, MAX_PAGE } from '../../shared/params';
+import { isTooShort, toSeconds } from '../../shared/duration';
 const CCMIXTER_POOL = 'https://ccmixter.org/api/pool';
+const CCMIXTER_QUERY = 'https://ccmixter.org/api/query';
+// The pool feed never returns more than 15 items, whatever limit asks for.
+// Paging by a larger number skipped results and ended the list on page one.
+const PAGE_SIZE = 15;
+const QUERY_TIMEOUT_MS = 4_000;
 
 function jsonResponse(data: unknown): Response {
   return new Response(JSON.stringify(data), {
@@ -61,6 +67,39 @@ async function poolFetch(path: string): Promise<string | null> {
   }
 }
 
+// The query API gives track lengths, which the pool feed lacks, but it is often
+// down; null means use the feed instead.
+async function querySearch(keyword: string, limit: number, offset: number): Promise<any[] | null> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), QUERY_TIMEOUT_MS);
+  try {
+    const response = await fetch(
+      `${CCMIXTER_QUERY}?f=json&search=${encodeURIComponent(keyword)}&limit=${limit}&offset=${offset}`,
+      { headers: { 'User-Agent': 'XQL-MUSIC/2.0 (public CC music player)' }, signal: controller.signal },
+    );
+    const list = response.ok ? await response.json() : null;
+    return Array.isArray(list) ? list : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+function queryItem(item: any) {
+  const files = Array.isArray(item?.files) ? item.files : [];
+  const file = files.find((f: any) => /^audio\//i.test(String(f?.file_format_info?.mime_type || '')));
+  return {
+    id: String(item?.file_page_url || ''),
+    name: String(item?.upload_name || ''),
+    artist: String(item?.user_real_name || item?.user_name || ''),
+    license: licenseLabel(String(item?.license_url || '')),
+    pic: '',
+    url: String(file?.download_url || ''),
+    duration: toSeconds(file?.file_format_info?.ps),
+  };
+}
+
 export const onRequestGet: PagesFunction = async (context) => {
   const url = new URL(context.request.url);
   const action = url.searchParams.get('action') || 'search';
@@ -68,10 +107,16 @@ export const onRequestGet: PagesFunction = async (context) => {
   if (action === 'search') {
     const keyword = url.searchParams.get('keyword')?.trim().slice(0, MAX_KEYWORD) || '';
     const page = intParam(url.searchParams.get('page'), 1, 1, MAX_PAGE);
-    const limit = intParam(url.searchParams.get('limit'), 12, 1, 60);
+    const limit = intParam(url.searchParams.get('limit'), 12, 1, PAGE_SIZE);
     if (!keyword) return jsonResponse({ code: 1, data: [] });
 
     const offset = (page - 1) * limit;
+    const list = await querySearch(keyword, limit, offset);
+    if (list) {
+      const data = list.map(queryItem)
+        .filter((item) => item.id.startsWith('https://ccmixter.org/files/') && item.url && !isTooShort(item.duration));
+      return jsonResponse({ code: 1, data, hasMore: list.length >= limit });
+    }
     const xml = await poolFetch(
       `/search?query=${encodeURIComponent(keyword)}&type=any&limit=${limit}&offset=${offset}`,
     );

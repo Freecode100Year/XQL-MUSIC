@@ -1,5 +1,6 @@
 import { fetchMedia, relayAudio, streamErrorResponse } from '../../shared/stream';
 import { intParam, MAX_PAGE } from '../../shared/params';
+import { isTooShort } from '../../shared/duration';
 const OPEN_AUDIO = 'https://open.audio';
 const CC0_LICENSE = 'cc0-1.0';
 const TRACK_ID = /^\d+$/;
@@ -76,7 +77,7 @@ export const onRequestGet: PagesFunction = async (context) => {
       const result: any = response.ok ? await response.json() : null;
       if (!result) return jsonResponse({ code: 0, data: [], msg: 'Open.Audio search failed' });
       const tracks = Array.isArray(result.results) ? result.results : [];
-      const data = tracks.filter(isCc0Music).map((track: any) => ({
+      const data = tracks.filter(isCc0Music).filter((track: any) => !isTooShort(track.uploads?.[0]?.duration)).map((track: any) => ({
         id: String(track.id),
         name: track.title || 'Untitled',
         artist: artistName(track),
