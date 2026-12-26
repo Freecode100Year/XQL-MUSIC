@@ -4,7 +4,6 @@ export interface Song {
   artist: string;
   album?: string;
   pic?: string;
-  pic_id?: string;
   duration?: number;
   audioUrl?: string;
   source: SongSource;
@@ -12,9 +11,8 @@ export interface Song {
 
 }
 
-export type SourceType = 'standard' | 'gd' | 'audius' | 'ccmixter' | 'archive' | 'openverse' | 'wikimedia' | 'openaudio' | 'loc';
-export type StandardPlatform = 'wy' | 'jx';
-export type GDSource = 'netease' | 'joox';
+export type SourceType = 'standard' | 'audius' | 'ccmixter' | 'archive' | 'openverse' | 'wikimedia' | 'openaudio' | 'loc';
+export type StandardPlatform = 'wy';
 export type AudiusSource = 'au';
 export type CcMixterSource = 'cc';
 export type ArchiveSource = 'ia';
@@ -22,7 +20,7 @@ export type OpenverseSource = 'ov' | 'jm' | 'fs';
 export type WikimediaSource = 'wm';
 export type OpenAudioSource = 'oa';
 export type LocSource = 'loc';
-export type SongSource = StandardPlatform | GDSource | AudiusSource | CcMixterSource | ArchiveSource | OpenverseSource | WikimediaSource | OpenAudioSource | LocSource;
+export type SongSource = StandardPlatform | AudiusSource | CcMixterSource | ArchiveSource | OpenverseSource | WikimediaSource | OpenAudioSource | LocSource;
 
 export interface SongDetail {
   url: string;

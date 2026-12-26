@@ -1,20 +1,15 @@
 import { intParam, MAX_PAGE, MAX_KEYWORD } from '../../shared/params';
 import { isTooShort } from '../../shared/duration';
 
-const PROXY_BASES = [
-  'https://music-api.gdstudio.xyz/api.php',
-  'https://smusic0.pages.dev/api/proxy',
-];
-
 const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
 const NETEASE_SEARCH = 'https://music.163.com/api/search/get';
 const UPSTREAM_TIMEOUT_MS = 5_000;
 
 // Kuwo and QQ were removed: they still return search hits upstream but no
-// longer hand back a playable url, so they only ever produced silent results.
+// longer hand back a playable url. JOOX was removed on 2026-12-26: it was only
+// reachable through GD Studio, which is down for good (HTTP 521).
 const SOURCE_MAP: Record<string, string> = {
   wy: 'netease',
-  jx: 'joox',
 };
 
 async function fetchWithTimeout(url: string, headers: Record<string, string>): Promise<Response> {
@@ -78,67 +73,13 @@ export const onRequestGet: PagesFunction = async (context) => {
   const source = SOURCE_MAP[type];
   if (!source || !keyword) return empty();
 
-  // JOOX answers every page number with the same first 30 songs.
-  if (source === 'joox' && page > 1) {
-    return new Response(JSON.stringify({ code: 1, data: [], hasMore: false }), {
-      headers: { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' },
-    });
-  }
-
-  // The public NetEase response is currently the fastest reliable search
-  // path. GD Studio remains below as a fallback instead of delaying every
-  // search behind its browser challenge and intermittent 5xx responses.
-  if (source === 'netease') {
-    const found = await searchNetEase(keyword, page, limit);
-    if (found) {
-      return new Response(JSON.stringify({ code: 1, ...found }), {
-        headers: {
-          'Content-Type': 'application/json; charset=utf-8',
-          'Access-Control-Allow-Origin': '*',
-          'Cache-Control': 'public, max-age=120',
-        },
-      });
-    }
-  }
-
-  for (const base of PROXY_BASES) {
-    try {
-      const proxyUrl = new URL(base);
-      proxyUrl.searchParams.set('types', 'search');
-      proxyUrl.searchParams.set('source', source);
-      proxyUrl.searchParams.set('proxy_server', 'gdstudio');
-      proxyUrl.searchParams.set('name', keyword);
-      proxyUrl.searchParams.set('count', String(limit));
-      proxyUrl.searchParams.set('pages', String(page));
-
-      const response = await fetchWithTimeout(proxyUrl.toString(), { 'User-Agent': UA });
-      if (!response.ok) continue;
-
-      const raw = (await response.json()) as any[];
-      if (!Array.isArray(raw)) continue;
-
-      const data = raw.map((item: any) => ({
-        id: item.url_id || item.id,
-        name: item.name || '',
-        artist: Array.isArray(item.artist) ? item.artist.join('/') : item.artist || '',
-        album: item.album || '',
-        pic: item.pic_id || item.pic || '',
-        lyric_id: item.lyric_id || '',
-        source: item.source || source,
-      }));
-
-      const hasMore = source !== 'joox' && raw.length >= limit;
-      return new Response(JSON.stringify({ code: 1, data, hasMore }), {
-        headers: {
-          'Content-Type': 'application/json; charset=utf-8',
-          'Access-Control-Allow-Origin': '*',
-          'Cache-Control': 'public, max-age=300',
-        },
-      });
-    } catch {
-      continue;
-    }
-  }
-
-  return empty();
+  const found = await searchNetEase(keyword, page, limit);
+  if (!found) return empty();
+  return new Response(JSON.stringify({ code: 1, ...found }), {
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'public, max-age=120',
+    },
+  });
 };

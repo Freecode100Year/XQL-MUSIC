@@ -1,8 +1,6 @@
 import { intParam, MAX_KEYWORD, MAX_PAGE } from '../../shared/params';
-import { isTooShort, toSeconds } from '../../shared/duration';
-const COMMONS_API = 'https://commons.wikimedia.org/w/api.php';
+import { COMMONS_API, PLAYABLE_MIMES, commonsSearchQuery, commonsSearchResult } from '../../shared/wikimedia';
 const RETRY_DELAY_MS = 800;
-const PLAYABLE_MIMES = /^(audio\/|application\/ogg$)/i;
 
 function jsonResponse(data: unknown): Response {
   return new Response(JSON.stringify(data), {
@@ -12,28 +10,6 @@ function jsonResponse(data: unknown): Response {
       'Cache-Control': 'public, max-age=300',
     },
   });
-}
-
-function plainText(value: unknown): string {
-  return String(value || '').replace(/<[^>]*>/g, '').replace(/&nbsp;/g, ' ').trim();
-}
-
-function metadataValue(item: any, key: string): string {
-  return plainText(item?.imageinfo?.[0]?.extmetadata?.[key]?.value);
-}
-
-function toTrack(page: any) {
-  const info = page?.imageinfo?.[0];
-  const mime = String(info?.mime || '');
-  if (!Number.isInteger(page?.pageid) || !PLAYABLE_MIMES.test(mime) || !info?.url) return null;
-  const license = metadataValue(page, 'LicenseShortName') || metadataValue(page, 'UsageTerms') || 'Wikimedia Commons';
-  return {
-    id: String(page.pageid),
-    name: String(page.title || 'Untitled').replace(/^File:/i, ''),
-    artist: metadataValue(page, 'Artist') || metadataValue(page, 'Author') || 'Wikimedia Commons',
-    license,
-    duration: toSeconds(info.duration),
-  };
 }
 
 async function commonsFetch(params: URLSearchParams): Promise<any | null> {
@@ -64,17 +40,9 @@ export const onRequestGet: PagesFunction = async (context) => {
     const limit = intParam(url.searchParams.get('limit'), 12, 1, 60);
     if (!keyword) return jsonResponse({ code: 1, data: [] });
 
-    const params = new URLSearchParams({
-      action: 'query', generator: 'search', gsrsearch: `filetype:audio ${keyword}`, gsrnamespace: '6',
-      gsrlimit: String(limit), gsroffset: String((page - 1) * limit), prop: 'imageinfo',
-      iiprop: 'url|mime|size|extmetadata',
-    });
-    const result = await commonsFetch(params);
+    const result = await commonsFetch(new URLSearchParams(commonsSearchQuery(keyword, page, limit)));
     if (!result) return jsonResponse({ code: 0, data: [], msg: 'Wikimedia search failed' });
-    const pages = Object.values(result.query?.pages || {}) as any[];
-    const data = pages.map(toTrack).filter((track) => track && !isTooShort(track.duration)).sort((a: any, b: any) => a.name.localeCompare(b.name));
-    // Commons sends a continue block while more results remain.
-    const hasMore = Boolean(result.continue);
+    const { data, hasMore } = commonsSearchResult(result);
     return jsonResponse({ code: 1, data, hasMore });
   }
 

@@ -960,6 +960,8 @@ export function usePlayer(
                 requestCache.set(`pic_${song.sourceType}_${song.source}_${song.id}`, data.data.pic, CACHE_TTL.PIC);
               }
             }
+          } else if (song.sourceType === 'wikimedia' && song.audioUrl) {
+            url = song.audioUrl;
           } else if (song.sourceType === 'wikimedia') {
             const res = await fetch(`${API.WIKIMEDIA}?action=song&id=${encodeURIComponent(song.id)}`);
             const data = await res.json();
@@ -973,10 +975,6 @@ export function usePlayer(
             }
           } else if (song.sourceType === 'loc') {
             url = song.audioUrl || '';
-          } else if (song.sourceType === 'gd') {
-            const res = await fetch(`${API.GD}?types=url&source=${song.source}&id=${song.id}&br=320`);
-            const data = await res.json();
-            url = data.url || '';
           } else {
             const res = await fetch(
               `${API.SONG}?id=${song.id}&type=${song.source}` +

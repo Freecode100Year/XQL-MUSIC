@@ -3,6 +3,8 @@ import { OpenverseSource, Song, StandardPlatform } from '../types';
 import { API, CACHE_TTL, SEARCH_DEBOUNCE_MS, DEFAULT_LIMIT, DEFAULT_PLATFORM, PLATFORMS } from '../config';
 import { requestCache } from '../utils/cache';
 import { addSearchHistory } from '../utils/storage';
+import { COMMONS_API, commonsSearchQuery, commonsSearchResult } from '../../shared/wikimedia';
+import { OPENVERSE_API, OPENVERSE_PAGE_SIZE, openverseSearchQuery, openverseSearchResult } from '../../shared/openverse';
 
 export type SourceStatus = 'idle' | 'loading' | 'ready' | 'error';
 type SourceStatusMap = Record<string, SourceStatus>;
@@ -129,10 +131,18 @@ async function searchOpenverse(
   signal: AbortSignal,
   requestedPlatform: OpenverseSource = 'ov',
 ): Promise<Page> {
-  const catalogSource = OPENVERSE_CATALOG_BY_PLATFORM[requestedPlatform];
-  const sourceQuery = catalogSource ? `&source=${catalogSource}` : '';
-  const url = `${API.OPENVERSE}?action=search&keyword=${encodeURIComponent(kw)}&page=${pg}&limit=${DEFAULT_LIMIT}${sourceQuery}`;
-  const data = await searchJson(url, signal);
+  const catalogSource = OPENVERSE_CATALOG_BY_PLATFORM[requestedPlatform] || '';
+  // Ask Openverse from the visitor's own browser first: its anonymous search
+  // quota is per IP, and the Function's shared Cloudflare IP is always spent.
+  let data: any;
+  try {
+    const direct = await searchJson(`${OPENVERSE_API}?${openverseSearchQuery(kw, pg, OPENVERSE_PAGE_SIZE, catalogSource)}`, signal);
+    data = { code: 1, ...openverseSearchResult(direct, pg, OPENVERSE_PAGE_SIZE) };
+  } catch (error) {
+    if (signal.aborted) throw error;
+    const sourceQuery = catalogSource ? `&source=${catalogSource}` : '';
+    data = await searchJson(`${API.OPENVERSE}?action=search&keyword=${encodeURIComponent(kw)}&page=${pg}&limit=${OPENVERSE_PAGE_SIZE}${sourceQuery}`, signal);
+  }
   if (data.code !== 1 || !Array.isArray(data.data)) throw new Error('Openverse search unavailable');
   return pageFrom(data, data.data.map((item: any) => ({
     id: String(item.id), name: item.name || '', artist: item.artist || 'Openverse',
@@ -142,12 +152,20 @@ async function searchOpenverse(
 }
 
 async function searchWikimedia(kw: string, pg: number, signal: AbortSignal): Promise<Page> {
-  const url = `${API.WIKIMEDIA}?action=search&keyword=${encodeURIComponent(kw)}&page=${pg}&limit=${DEFAULT_LIMIT}`;
-  const data = await searchJson(url, signal);
+  // Commons often turns away Cloudflare's shared IPs; ask it from the browser first.
+  let data: any;
+  try {
+    const direct = await searchJson(`${COMMONS_API}?${commonsSearchQuery(kw, pg, DEFAULT_LIMIT)}`, signal);
+    if (!direct || direct.error) throw new Error('Commons search busy');
+    data = { code: 1, ...commonsSearchResult(direct) };
+  } catch (error) {
+    if (signal.aborted) throw error;
+    data = await searchJson(`${API.WIKIMEDIA}?action=search&keyword=${encodeURIComponent(kw)}&page=${pg}&limit=${DEFAULT_LIMIT}`, signal);
+  }
   if (data.code !== 1 || !Array.isArray(data.data)) throw new Error('Wikimedia search unavailable');
   return pageFrom(data, data.data.map((item: any) => ({
     id: String(item.id), name: item.name || '', artist: item.artist || 'Wikimedia Commons',
-    album: item.license || 'Wikimedia Commons', pic: item.pic, duration: item.duration,
+    album: item.license || 'Wikimedia Commons', pic: item.pic, duration: item.duration, audioUrl: item.audioUrl || undefined,
     source: 'wm' as const, sourceType: 'wikimedia' as const,
   })));
 }
@@ -200,7 +218,6 @@ async function searchLoc(kw: string, pg: number, signal: AbortSignal): Promise<P
 async function searchAggregate(kw: string, pg: number, signal: AbortSignal): Promise<SearchResponse> {
   const searches: Array<{ key: string; run: () => Promise<Page> }> = [
     { key: 'wy', run: () => searchStandard(kw, 'wy', pg, signal) },
-    { key: 'jx', run: () => searchStandard(kw, 'jx', pg, signal) },
     { key: 'au', run: () => searchAudius(kw, pg, signal) },
     { key: 'cc', run: () => searchCcMixter(kw, pg, signal) },
     { key: 'ia', run: () => searchArchive(kw, pg, signal) },

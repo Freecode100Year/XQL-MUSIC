@@ -1,7 +1,7 @@
 export const API = {
   SEARCH: '/api/search',
   SONG: '/api/song',
-  GD: '/api/gd',
+  COVER: '/api/cover',
   AUDIUS: '/api/audius',
   CCMIXTER: '/api/ccmixter',
   ARCHIVE: '/api/archive',
@@ -18,7 +18,6 @@ export const REPOSITORY_URL = 'https://github.com/Freecode100Year/XQL-MUSIC';
 export const PLATFORMS = [
   { key: 'all', label: '全网', type: 'aggregate' as const },
   { key: 'wy', label: '网易云', type: 'standard' as const },
-  { key: 'jx', label: 'JOOX', type: 'standard' as const },
   { key: 'au', label: 'Audius', type: 'audius' as const },
   { key: 'cc', label: 'ccMixter', type: 'ccmixter' as const },
   { key: 'ia', label: '互联网档案馆', type: 'archive' as const },

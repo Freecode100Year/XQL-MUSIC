@@ -33,7 +33,7 @@ export const SongRow = React.memo(function SongRow({ song, index, isPlaying, onP
         return;
       }
 
-      if (song.source === 'wy' || song.source === 'netease') {
+      if (song.source === 'wy') {
         const cacheKey = `pic_netease_${pic}`;
         const cached = requestCache.get<string>(cacheKey);
         if (cached) {
@@ -41,7 +41,7 @@ export const SongRow = React.memo(function SongRow({ song, index, isPlaying, onP
           return;
         }
         try {
-          const res = await fetch(`${API.GD}?types=pic&source=netease&id=${pic}&size=300`);
+          const res = await fetch(`${API.COVER}?id=${encodeURIComponent(pic)}`);
           const data = await res.json();
           if (data.url) {
             requestCache.set(cacheKey, data.url, CACHE_TTL.PIC);
@@ -49,23 +49,6 @@ export const SongRow = React.memo(function SongRow({ song, index, isPlaying, onP
           }
         } catch {}
         return;
-      }
-
-      if (song.sourceType === 'gd' && song.pic_id) {
-        const cacheKey = `pic_${song.sourceType}_${song.source}_${song.id}`;
-        const cached = requestCache.get<string>(cacheKey);
-        if (cached) {
-          setImgSrc(cached);
-          return;
-        }
-        try {
-          const res = await fetch(`${API.GD}?types=pic&source=${song.source}&id=${song.pic_id || song.id}&size=300`);
-          const data = await res.json();
-          if (data.url) {
-            requestCache.set(cacheKey, data.url, CACHE_TTL.PIC);
-            setImgSrc(data.url);
-          }
-        } catch {}
       }
     };
 
@@ -135,7 +118,7 @@ export const SongRow = React.memo(function SongRow({ song, index, isPlaying, onP
       </div>
       <div className="song-row-source">
         <span className={`source-badge source-badge-${song.source}`}>{
-          song.source === 'wy' || song.source === 'netease' ? t('source.wy')
+          song.source === 'wy' ? t('source.wy')
             : song.source === 'ia' ? t('source.archive')
               : song.source === 'jm' ? t('source.jamendo')
                 : song.source === 'fs' ? t('source.freesound')

@@ -241,15 +241,6 @@ await test('tracks under a minute are left out of every source that gives a leng
   assert.deepEqual(names(await searchBy(openaudio.onRequestGet, 'limit=2')), ['long']);
 });
 
-await test('JOOX has a single page: its upstream repeats page one', async () => {
-  script = [json(Array.from({ length: 30 }, (_, i) => ({ id: 'j' + i, name: 'n' + i, artist: ['a'] })))];
-  const first = await searchBy(search.onRequestGet, 'type=jx&limit=30');
-  assert.equal(first.data.length, 30); assert.equal(first.hasMore, false);
-  const before = calls.length;
-  assert.deepEqual((await searchBy(search.onRequestGet, 'type=jx&limit=30&page=2')).data, []);
-  assert.equal(calls.length, before);
-});
-
 const wikimedia = await load('functions/api/wikimedia.ts');
 await test('Wikimedia: short files dropped, busy search retried, then reported', async () => {
   const file = (pageid, title, duration) => ({ pageid, title: 'File:' + title, imageinfo: [{ mime: 'audio/ogg', url: 'https://u/x.ogg', duration }] });

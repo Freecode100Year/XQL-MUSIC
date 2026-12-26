@@ -67,9 +67,9 @@ export function Player({
         return;
       }
 
-      if (pic && (currentSong.source === 'wy' || currentSong.source === 'netease')) {
+      if (pic && currentSong.source === 'wy') {
         try {
-          const res = await fetch(`${API.GD}?types=pic&source=netease&id=${pic}&size=300`);
+          const res = await fetch(`${API.COVER}?id=${encodeURIComponent(pic)}`);
           const data = await res.json();
           if (data.url) {
             requestCache.set(cacheKey, data.url, CACHE_TTL.PIC);
@@ -77,17 +77,6 @@ export function Player({
           }
         } catch {}
         return;
-      }
-
-      if (currentSong.sourceType === 'gd') {
-        try {
-          const res = await fetch(`${API.GD}?types=pic&source=${currentSong.source}&id=${currentSong.pic_id || currentSong.id}&size=300`);
-          const data = await res.json();
-          if (data.url) {
-            requestCache.set(cacheKey, data.url, CACHE_TTL.PIC);
-            setCoverUrl(data.url);
-          }
-        } catch {}
       }
     };
     loadCover();

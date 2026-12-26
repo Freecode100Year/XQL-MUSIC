@@ -34,20 +34,14 @@ export function useLyrics(currentSong: Song | null, currentTime: number) {
     }
     (async () => {
       let lrc = '';
-      if (song.sourceType === 'gd') {
-        const res = await fetch(`${API.GD}?types=lyric&source=${song.source}&id=${song.id}`, { signal: controller.signal });
-        const data = await res.json();
-        lrc = data.lyric || '';
-      } else {
-        const res = await fetch(
-          `${API.SONG}?id=${song.id}&type=${song.source}` +
-            `&name=${encodeURIComponent(song.name)}&artist=${encodeURIComponent(song.artist)}`,
-          { signal: controller.signal },
-        );
-        const data = await res.json();
-        if (data.code === 1 && data.data) {
-          lrc = data.data.lrc || '';
-        }
+      const res = await fetch(
+        `${API.SONG}?id=${song.id}&type=${song.source}` +
+          `&name=${encodeURIComponent(song.name)}&artist=${encodeURIComponent(song.artist)}`,
+        { signal: controller.signal },
+      );
+      const data = await res.json();
+      if (data.code === 1 && data.data) {
+        lrc = data.data.lrc || '';
       }
       if (lrc) requestCache.set(cacheKey, lrc, CACHE_TTL.LYRIC);
       show(lrc);
