@@ -15,6 +15,7 @@ export function TopBar({ currentPage, onMenuClick, onSearchFocus }: TopBarProps)
     home: t('nav.home'),
     search: t('nav.search'),
     favorites: t('nav.favorites'),
+    sources: t('nav.sources'),
   };
 
   return (

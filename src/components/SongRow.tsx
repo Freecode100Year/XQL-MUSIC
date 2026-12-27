@@ -125,7 +125,7 @@ export const SongRow = React.memo(function SongRow({ song, index, isPlaying, onP
                   : song.source === 'wm' ? t('source.wikimedia')
                     : song.source === 'oa' ? t('source.openaudio')
                       : song.source === 'loc' ? t('source.loc')
-                        : song.source
+                        : song.sourceLabel || song.source
         }</span>
       </div>
     </div>

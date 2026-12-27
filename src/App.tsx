@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useMemo, useEffect } from 'react';
+import React, { useState, useCallback, useMemo, useEffect, lazy, Suspense } from 'react';
 import { Page, Song, ToastMessage } from './types';
 import { generateId, songKey } from './utils/format';
 import { usePlayer } from './hooks/usePlayer';
@@ -21,6 +21,9 @@ import { AudioStudio } from './components/AudioStudio';
 import { FavoritesPage } from './components/FavoritesPage';
 import { RegistrationModal } from './components/RegistrationModal';
 import { useFavorites } from './hooks/useFavorites';
+import { refreshCustomSources } from './customSources';
+
+const SourcesPage = lazy(() => import('./components/SourcesPage').then((m) => ({ default: m.SourcesPage })));
 
 export default function App() {
   const { t } = useI18n();
@@ -53,6 +56,8 @@ export default function App() {
   );
   const player = usePlayer(addToast, eqBridge);
   const favorites = useFavorites();
+  useEffect(() => { refreshCustomSources(); }, []);
+
   useEffect(() => {
     const shortcut = (event: KeyboardEvent) => {
       if (!event.altKey || !event.shiftKey || event.ctrlKey || event.metaKey) return;
@@ -144,6 +149,12 @@ export default function App() {
           if (data.code === 1 && data.data) {
             url = data.data.url || '';
           }
+        } else if (song.sourceType === 'custom' && song.audioUrl) {
+          url = song.audioUrl;
+        } else if (song.sourceType === 'custom') {
+          const res = await fetch(`${API.CUSTOM}?action=song&fast=1&source=${encodeURIComponent(song.source.slice(2))}&id=${encodeURIComponent(song.id)}`);
+          const data = await res.json();
+          if (data.code === 1 && data.data) url = data.data.url || '';
         } else if (song.sourceType === 'wikimedia' && song.audioUrl) {
           url = song.audioUrl;
         } else if (song.sourceType === 'wikimedia') {
@@ -315,6 +326,11 @@ export default function App() {
             onAddToQueue={(song) => player.addToQueue([song])}
             onDownload={handleDownload}
           />
+        )}
+        {currentPage === 'sources' && (
+          <Suspense fallback={null}>
+            <SourcesPage />
+          </Suspense>
         )}
       </Layout>
 

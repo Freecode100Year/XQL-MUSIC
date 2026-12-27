@@ -9,6 +9,8 @@ export const API = {
   WIKIMEDIA: '/api/wikimedia',
   OPENAUDIO: '/api/openaudio',
   AUDIO_PROXY: '/api/audio-proxy',
+  CUSTOM: '/api/custom',
+  CUSTOM_ADMIN: '/api/custom-admin',
 } as const;
 
 export const REPOSITORY_URL = 'https://github.com/Freecode100Year/XQL-MUSIC';

@@ -271,4 +271,73 @@ await test('Internet Archive plays the first file of a minute or more', async ()
   assert.equal((await song([mp3('intro.mp3', '12.5')])).code, 0);
 });
 
+
+// Custom sources: config checks, JSON paths, mapping, signed streams, password.
+const custom = await load('shared/custom.ts');
+const customServer = await load('shared/custom-server.ts');
+const customApi = await load('functions/api/custom.ts');
+const customAdmin = await load('functions/api/custom-admin.ts');
+const goodSource = {
+  id: 'demo', name: 'Demo', headers: { Referer: 'https://api.example.com/' },
+  search: { url: 'https://api.example.com/s?q={keyword}&p={page}', list: 'data.songs', fields: { id: 'id', name: 'title', artist: 'ar.*.name', pic: 'al.pic', duration: 'dt', url: 'mp3' }, durationUnit: 'ms' },
+};
+function memoryKV() {
+  const store = new Map();
+  return { get: async (k, type) => { const v = store.get(k); return v == null ? null : type === 'json' ? JSON.parse(v) : v; }, put: async (k, v) => { store.set(k, v); }, store };
+}
+
+await test('custom: config is checked and cleaned', async () => {
+  assert.equal(typeof custom.validateSource(goodSource), 'object');
+  assert.match(custom.validateSource({ ...goodSource, id: 'Bad Id!' }), /编号/);
+  assert.match(custom.validateSource({ ...goodSource, search: { ...goodSource.search, url: 'ftp://x/{keyword}' } }), /http/);
+  assert.match(custom.validateSource({ ...goodSource, search: { ...goodSource.search, fields: { id: 'id', name: 'title' } } }), /播放地址/);
+  assert.match(custom.validateSources([goodSource, goodSource]), /重复/);
+  const cleaned = custom.validateSource({ ...goodSource, headers: { 'Bad Header': 'x', Cookie: 'a\r\nb' } });
+  assert.deepEqual(cleaned.headers, { Cookie: 'ab' });
+});
+
+await test('custom: JSON paths, artist lists, ms durations, templates', async () => {
+  const reply = { data: { songs: [
+    { id: 7, title: 'Song', ar: [{ name: 'A' }, { name: 'B' }], al: { pic: 'https://img/x.jpg' }, dt: 185000, mp3: 'https://cdn/x.mp3' },
+    { id: 8, title: '', ar: [] },
+    { id: 9, title: 'Rel', ar: [{ name: 'C' }], al: { pic: 'javascript:alert(1)' }, mp3: '/relative.mp3' },
+  ] } };
+  const hits = custom.mapHits(custom.validateSource(goodSource), reply);
+  assert.equal(hits.length, 2);
+  assert.deepEqual(hits[0], { id: '7', name: 'Song', artist: 'A/B', album: '', pic: 'https://img/x.jpg', duration: 185, url: 'https://cdn/x.mp3' });
+  assert.equal(hits[1].pic, ''); assert.equal(hits[1].url, '');
+  assert.equal(custom.fill('https://x/?q={keyword}&n={page}', { keyword: 'a b&c', page: '2' }, 'url'), 'https://x/?q=a%20b%26c&n=2');
+  assert.equal(custom.fill('{"q":"{keyword}"}', { keyword: 'say "hi"' }, 'json'), '{"q":"say \\"hi\\""}');
+});
+
+await test('custom: search signs urls; stream refuses unsigned or altered links', async () => {
+  const env = { SOURCES: memoryKV(), ADMIN_PASSWORD: '123456' };
+  await customServer.saveSources(env, [custom.validateSource(goodSource)]);
+  script = [respond(JSON.stringify({ data: { songs: [{ id: 1, title: 'T', ar: [{ name: 'A' }], dt: 120000, mp3: 'https://cdn.example.com/1.mp3' }] } }), 200, { 'Content-Type': 'application/json' })];
+  const r = await (await customApi.onRequestGet({ request: new Request('https://x/api/custom?action=search&source=demo&keyword=hi'), env })).json();
+  assert.equal(r.code, 1);
+  assert.equal(calls.at(-1).url, 'https://api.example.com/s?q=hi&p=1');
+  assert.equal(calls.at(-1).init.headers.Referer, 'https://api.example.com/');
+  const link = r.data[0].url;
+  assert.match(link, /^\/api\/custom\?action=stream&s=demo&u=.*&sig=[0-9a-f]{64}$/);
+  script = [respond('ID3', 200, { 'Content-Type': 'audio/mpeg' })];
+  const ok = await customApi.onRequestGet({ request: new Request('https://x' + link), env });
+  assert.equal(ok.status, 200);
+  const forged = link.replace(encodeURIComponent('https://cdn.example.com/1.mp3'), encodeURIComponent('https://evil.example/x.mp3'));
+  assert.equal((await customApi.onRequestGet({ request: new Request('https://x' + forged), env })).status, 403);
+});
+
+await test('custom admin: wrong password refused, right one lists and saves', async () => {
+  const env = { SOURCES: memoryKV(), ADMIN_PASSWORD: '123456' };
+  const req = (method, pw, body) => new Request('https://x/api/custom-admin', { method, headers: { 'X-Admin-Password': pw, 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined });
+  assert.equal((await customAdmin.onRequestGet({ request: req('GET', 'wrong'), env })).status, 401);
+  assert.equal((await customAdmin.onRequestGet({ request: new Request('https://x/api/custom-admin'), env })).status, 401);
+  const saved = await (await customAdmin.onRequestPut({ request: req('PUT', '123456', { sources: [goodSource] }), env })).json();
+  assert.equal(saved.code, 1);
+  const listed = await (await customApi.onRequestGet({ request: new Request('https://x/api/custom?action=list'), env })).json();
+  assert.deepEqual(listed.data, [{ id: 'demo', name: 'Demo' }]);
+  const bad = await customAdmin.onRequestPut({ request: req('PUT', '123456', { sources: [{ id: 'x' }] }), env });
+  assert.equal(bad.status, 400);
+});
+
 if (failures) process.exitCode = 1;

@@ -973,6 +973,12 @@ export function usePlayer(
               url = data.data.url || '';
               if (data.data.pic) requestCache.set(`pic_${song.sourceType}_${song.source}_${song.id}`, data.data.pic, CACHE_TTL.PIC);
             }
+          } else if (song.sourceType === 'custom' && song.audioUrl) {
+            url = song.audioUrl;
+          } else if (song.sourceType === 'custom') {
+            const res = await fetch(`${API.CUSTOM}?action=song&fast=1&source=${encodeURIComponent(song.source.slice(2))}&id=${encodeURIComponent(song.id)}`);
+            const data = await res.json();
+            if (data.code === 1 && data.data) url = data.data.url || '';
           } else if (song.sourceType === 'loc') {
             url = song.audioUrl || '';
           } else {

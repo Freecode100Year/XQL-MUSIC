@@ -3,6 +3,7 @@ import { OpenverseSource, Song, StandardPlatform } from '../types';
 import { API, CACHE_TTL, SEARCH_DEBOUNCE_MS, DEFAULT_LIMIT, DEFAULT_PLATFORM, PLATFORMS } from '../config';
 import { requestCache } from '../utils/cache';
 import { addSearchHistory } from '../utils/storage';
+import { customIdFromKey, customKey, customSourceName, customSources } from '../customSources';
 import { COMMONS_API, commonsSearchQuery, commonsSearchResult } from '../../shared/wikimedia';
 import { OPENVERSE_API, OPENVERSE_PAGE_SIZE, openverseSearchQuery, openverseSearchResult } from '../../shared/openverse';
 
@@ -22,7 +23,8 @@ function pageFrom(data: any, songs: Song[]): Page {
   };
 }
 
-const SOURCE_KEYS = PLATFORMS.filter((platform) => platform.key !== 'all').map((platform) => platform.key);
+const BUILT_IN_KEYS: string[] = PLATFORMS.filter((platform) => platform.key !== 'all').map((platform) => platform.key);
+const sourceKeys = () => [...BUILT_IN_KEYS, ...customSources().map((source) => customKey(source.id))];
 const SEARCH_TIMEOUT_MS = 12_000;
 const MAX_EMPTY_PAGES = 3;
 
@@ -215,6 +217,19 @@ async function searchLoc(kw: string, pg: number, signal: AbortSignal): Promise<P
   return { songs, hasMore: data.results.length >= DEFAULT_LIMIT };
 }
 
+async function searchCustom(kw: string, key: string, pg: number, signal: AbortSignal): Promise<Page> {
+  const id = customIdFromKey(key) || '';
+  const url = `${API.CUSTOM}?action=search&source=${encodeURIComponent(id)}&keyword=${encodeURIComponent(kw)}&page=${pg}&limit=30`;
+  const data = await searchJson(url, signal);
+  if (data.code !== 1 || !Array.isArray(data.data)) throw new Error('Custom search unavailable');
+  const label = customSourceName(key);
+  return pageFrom(data, data.data.map((item: any) => ({
+    id: String(item.id), name: item.name || '', artist: item.artist || '', album: item.album || '',
+    pic: item.pic || '', duration: item.duration, audioUrl: item.url || undefined,
+    source: customKey(id), sourceType: 'custom' as const, sourceLabel: label,
+  })));
+}
+
 async function searchAggregate(kw: string, pg: number, signal: AbortSignal): Promise<SearchResponse> {
   const searches: Array<{ key: string; run: () => Promise<Page> }> = [
     { key: 'wy', run: () => searchStandard(kw, 'wy', pg, signal) },
@@ -225,6 +240,10 @@ async function searchAggregate(kw: string, pg: number, signal: AbortSignal): Pro
     { key: 'wm', run: () => searchWikimedia(kw, pg, signal) },
     { key: 'oa', run: () => searchOpenAudio(kw, pg, signal) },
     { key: 'loc', run: () => searchLoc(kw, pg, signal) },
+    ...customSources().map((source) => {
+      const key = customKey(source.id);
+      return { key, run: () => searchCustom(kw, key, pg, signal) };
+    }),
   ];
   const results = await Promise.all(searches.map(async ({ key, run }) => {
     try {
@@ -245,7 +264,9 @@ async function searchAggregate(kw: string, pg: number, signal: AbortSignal): Pro
   return { songs: deduplicateSongs(merged).slice(0, DEFAULT_LIMIT), hasMore: results.some((result) => result.hasMore), statuses };
 }
 
-async function searchOne(platformInfo: (typeof PLATFORMS)[number], kw: string, plat: string, pg: number,
+type PlatformInfo = { key: string; type: string };
+
+async function searchOne(platformInfo: PlatformInfo, kw: string, plat: string, pg: number,
   signal: AbortSignal, offset?: number): Promise<SearchResponse> {
   const statuses = readyStatus(plat);
   switch (platformInfo.type) {
@@ -260,6 +281,7 @@ async function searchOne(platformInfo: (typeof PLATFORMS)[number], kw: string, p
     case 'wikimedia': return { ...(await searchWikimedia(kw, pg, signal)), statuses };
     case 'openaudio': return { ...(await searchOpenAudio(kw, pg, signal)), statuses };
     case 'loc': return { ...(await searchLoc(kw, pg, signal)), statuses };
+    case 'custom': return { ...(await searchCustom(kw, plat, pg, signal)), statuses };
     default: return { ...(await searchStandard(kw, plat, pg, signal)), statuses };
   }
 }
@@ -303,7 +325,7 @@ export function useSearch() {
 
   const setLoadingStatuses = useCallback((plat: string) => {
     if (plat === 'all') {
-      setSourceStatus(Object.fromEntries(SOURCE_KEYS.map((key) => [key, 'loading'])));
+      setSourceStatus(Object.fromEntries(sourceKeys().map((key) => [key, 'loading'])));
     } else {
       setSourceStatus((previous) => ({ ...previous, [plat]: 'loading' }));
     }
@@ -314,7 +336,9 @@ export function useSearch() {
       reset();
       return;
     }
-    const platformInfo = PLATFORMS.find((item) => item.key === plat);
+    const platformInfo: PlatformInfo | undefined = customIdFromKey(plat)
+      ? (customSources().some((source) => customKey(source.id) === plat) ? { key: plat, type: 'custom' } : undefined)
+      : PLATFORMS.find((item) => item.key === plat);
     if (!platformInfo) return;
 
     cancelPending();
@@ -365,7 +389,7 @@ export function useSearch() {
       }
       // A failed next page keeps hasMore, so scrolling retries the same page.
       setSourceStatus(plat === 'all'
-        ? Object.fromEntries(SOURCE_KEYS.map((key) => [key, 'error']))
+        ? Object.fromEntries(sourceKeys().map((key) => [key, 'error']))
         : { [plat]: 'error' });
     } finally {
       if (requestId === requestRef.current) {

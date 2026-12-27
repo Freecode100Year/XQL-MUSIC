@@ -1,6 +1,7 @@
 import React, { useRef, useEffect } from 'react';
 import { Song } from '../types';
 import { PLATFORMS } from '../config';
+import { customKey, useCustomSources } from '../customSources';
 import { SourceStatus } from '../hooks/useSearch';
 import { getSearchHistory, clearSearchHistory } from '../utils/storage';
 import { SongList } from './SongList';
@@ -48,6 +49,8 @@ export function SearchPage({
   focusTrigger,
 }: SearchPageProps) {
   const { t } = useI18n();
+  const custom = useCustomSources();
+  const tabs = [...PLATFORMS.map((p) => ({ key: p.key as string, label: p.label as string })), ...custom.map((s) => ({ key: customKey(s.id) as string, label: s.name }))];
   const inputRef = useRef<HTMLInputElement>(null);
   const history = getSearchHistory();
 
@@ -103,7 +106,7 @@ export function SearchPage({
       </form>
 
       <div className="platform-tabs">
-        {PLATFORMS.map((p) => (
+        {tabs.map((p) => (
           <button
             key={p.key}
             className={`platform-tab ${platform === p.key ? 'active' : ''}`}

@@ -1,0 +1,10 @@
+# Cloudflare Pages settings (project keeps its old internal name).
+name = "lesou-music"
+pages_build_output_dir = "dist"
+compatibility_date = "2025-01-01"
+
+# Custom sources saved from the admin page. The admin password is the Pages
+# secret ADMIN_PASSWORD (not in this file).
+[[kv_namespaces]]
+binding = "SOURCES"
+id = "4a1315a3f9cb4b08a23281b12ddb8956"

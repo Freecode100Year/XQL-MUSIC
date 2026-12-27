@@ -6,12 +6,13 @@ export interface Song {
   pic?: string;
   duration?: number;
   audioUrl?: string;
+  sourceLabel?: string;
   source: SongSource;
   sourceType: SourceType;
 
 }
 
-export type SourceType = 'standard' | 'audius' | 'ccmixter' | 'archive' | 'openverse' | 'wikimedia' | 'openaudio' | 'loc';
+export type SourceType = 'standard' | 'audius' | 'ccmixter' | 'archive' | 'openverse' | 'wikimedia' | 'openaudio' | 'loc' | 'custom';
 export type StandardPlatform = 'wy';
 export type AudiusSource = 'au';
 export type CcMixterSource = 'cc';
@@ -20,7 +21,8 @@ export type OpenverseSource = 'ov' | 'jm' | 'fs';
 export type WikimediaSource = 'wm';
 export type OpenAudioSource = 'oa';
 export type LocSource = 'loc';
-export type SongSource = StandardPlatform | AudiusSource | CcMixterSource | ArchiveSource | OpenverseSource | WikimediaSource | OpenAudioSource | LocSource;
+export type CustomSourceKey = `c:${string}`;
+export type SongSource = StandardPlatform | AudiusSource | CcMixterSource | ArchiveSource | OpenverseSource | WikimediaSource | OpenAudioSource | LocSource | CustomSourceKey;
 
 export interface SongDetail {
   url: string;
@@ -40,7 +42,7 @@ export interface SearchResult {
 
 export type PlayMode = 'sequential' | 'repeat-one' | 'shuffle';
 
-export type Page = 'home' | 'search' | 'favorites';
+export type Page = 'home' | 'search' | 'favorites' | 'sources';
 
 export interface ToastMessage {
   id: string;

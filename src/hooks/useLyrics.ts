@@ -34,8 +34,9 @@ export function useLyrics(currentSong: Song | null, currentTime: number) {
     }
     (async () => {
       let lrc = '';
-      const res = await fetch(
-        `${API.SONG}?id=${song.id}&type=${song.source}` +
+      const res = await fetch(song.sourceType === 'custom'
+        ? `${API.CUSTOM}?action=lyric&source=${encodeURIComponent(song.source.slice(2))}&id=${encodeURIComponent(song.id)}`
+        : `${API.SONG}?id=${song.id}&type=${song.source}` +
           `&name=${encodeURIComponent(song.name)}&artist=${encodeURIComponent(song.artist)}`,
         { signal: controller.signal },
       );
